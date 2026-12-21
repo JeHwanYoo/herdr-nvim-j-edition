@@ -11,8 +11,7 @@ import { appHome, closeOverlay, exec, focused, notify, openOverlay, props } from
 
 function place(f = focused()) {
   if (!f?.space || !f?.tab) return null;
-  const terminal = f.terminal ?? null;
-  return { space: f.space, tab: f.tab, terminal, cwd: terminal ? f.cwd ?? null : null };
+  return { space: f.space, tab: f.tab, terminal: f.terminal ?? null, pane: f.pane ?? null };
 }
 
 export default class HerdrNvimPicker extends View {

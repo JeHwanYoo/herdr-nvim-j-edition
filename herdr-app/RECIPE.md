@@ -44,26 +44,31 @@ edits, keys and `herdr-nvim-header` mod are taken out. Needs Neovim 0.10+.
   language servers.
 - **Folder**: opening runs nvim in the focused pane's own folder, exactly
   (not its git root), and `:cd`s an already running tab nvim there. A
-  focused mod pane has no folder: the tab's first terminal's is used.
+  focused chat uses its agent's directory. Without a focused terminal the
+  tab's agent, first terminal and tab or space folder are fallbacks.
+  When another pane is zoomed over nvim, cmd-e reveals and focuses nvim.
 - **Tree**: none of herdr-nvim's own. The person's explorer keys stay as
   their config maps them; nothing opens an explorer by itself.
-- **Picker**: reads the tab's agent's session log (pi or Claude Code), then
+- **Picker**: opens immediately and reads agent and sub-agent logs in the background, then
   git changes; with no log, the paths on its screen. ⏎ opens the file in the
   tab's nvim (opening the pane if needed), Esc closes.
+- **Preview**: run `:HerdrPreview` in a saved Markdown file. The pane follows
+  the terminal font size, renders Mermaid blocks with the bundled binary and
+  reloads on save. **Source** returns to the same nvim and directory.
 - **Comments** (`<leader>a…`): `ac` comment, `al` list, `as` paste, `aS`
   send, `ai` insert `path:line`; to the tab's agent, else nvim asks.
 - **Closing** a tab stops its nvim and its language servers.
 
 ## Built from
 
-- **The `herdr-nvim` binary** (Rust and Lua), run through the wrapper
+- **The `herdr-nvim` binary** (Rust and Lua), run through the versioned launcher
   `mods/herdr-nvim/bin/herdr-nvim` (`HERDR_NVIM_HOST=app`). `toggle` opens
   the pane (`pane.split` across the tab's root, labelled
   `herdr-nvim.sidebar=<tab>`, running `herdr-nvim sidebar --cwd <folder>`,
   which `:cd`s the daemon and attaches `nvim --remote-ui`) or closes it;
   `pick-file` starts the picker in a hidden core terminal and prints
   `{"terminal": "tN"}` or `{"empty": "<why>"}`. Each takes `--ctx` (space,
-  tab, focused terminal and its cwd) and exits 3 with `{"nvim_missing": …}`
+  tab, focused terminal and pane ID) and exits 3 with `{"nvim_missing": …}`
   without a usable Neovim.
 - **Mod `herdr-nvim`** (`place: none`): as the overlay `mod.open:herdr-nvim`
   (a 1×1 popup) it runs `toggle` for the tab captured at the press, then
@@ -82,7 +87,7 @@ edits, keys and `herdr-nvim-header` mod are taken out. Needs Neovim 0.10+.
 - Keys reach a mod's `nextCommand()` only while a copy is on screen; with
   no block in the layout, every key is a `mod.open` of an overlay mod.
 - Capture `focused()` synchronously in the overlay's `init`: the tab and
-  the pane's folder as they were at the press.
+  pane IDs identify the terminal whose live directory the binary reads.
 - A process started from a terminal that keeps using `hc` after the
   terminal ends must drop `HC_SCOPE` and `HC_TERMINAL_ID`.
 - Local spaces only. Tested on macOS.
@@ -97,3 +102,12 @@ edits, keys and `herdr-nvim-header` mod are taken out. Needs Neovim 0.10+.
 - In LazyVim, `<leader>e` in the tab's nvim opens Snacks' explorer.
 - `cmd-o` over an agent that touched files lists them; ⏎ opens one in nvim.
 - Closing the tab stops its nvim (`herdr-nvim daemons` no longer lists it).
+
+
+## Local checks
+
+Run `node herdr-app/e2e/js-checks.mjs` with Node 22.15+ to check overlay
+routing, zoom and Mermaid fences. For an offline bundle round trip, run
+`cargo build --bins --example herdr_app_stub` followed by
+`bash herdr-app/e2e/mirror-install.sh`. The latter uses a temporary home and
+stand-ins for the app and hc.

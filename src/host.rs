@@ -1,9 +1,10 @@
 //! Which Herdr this process serves: the Herdr TUI (0.9.x, `herdr` CLI and
 //! plugin env), or the Herdr desktop app (herdr-app + herdr-core `hc`).
 //!
-//! The choice is explicit: `HERDR_NVIM_HOST=app` selects the desktop app. The
-//! app's mods and the `herdr-app/bin/herdr-nvim` wrapper set it; nothing in
-//! the TUI plugin does, so the TUI flow is the default and stays unchanged.
+//! The choice is explicit: `HERDR_NVIM_HOST=app` selects the desktop app.
+//! `main` sets it from the `--app-home`/`--app-bin` prefix the app's launcher
+//! passes (`app::env`); nothing in the TUI plugin does, so the TUI flow is the
+//! default and stays unchanged.
 //!
 //! `main` chooses once ([`choose`]); the shared code never asks which host it
 //! runs under, it calls the chosen host's [`HostOps`]: the few steps that
@@ -43,10 +44,16 @@ pub fn choose() -> Host {
 }
 
 fn from_value(value: Option<&str>) -> Host {
-    match value.map(str::trim) {
-        Some(value) if value.eq_ignore_ascii_case("app") => Host::App,
-        _ => Host::Herdr,
+    if is_app_value(value) {
+        Host::App
+    } else {
+        Host::Herdr
     }
+}
+
+/// Whether a `HERDR_NVIM_HOST` value selects the app.
+pub fn is_app_value(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.trim().eq_ignore_ascii_case("app"))
 }
 
 /// The tab's nvim pane after [`HostOps::ensure_sidebar`]: its pane (TUI) or
@@ -62,9 +69,8 @@ pub struct Opened {
 pub enum Pick {
     /// No agent pane to read in this workspace (why).
     NoAgent(anyhow::Error),
-    /// The agent's session, git and screen gave no file.
-    Nothing,
-    /// The candidates are in the handoff file; the picker runs in `cwd`.
+    /// The handoff file names the agent; the picker runs in `cwd` (the
+    /// agent's folder) and gathers the candidates itself.
     Ready { handoff: String, cwd: PathBuf },
 }
 
@@ -98,10 +104,6 @@ pub trait HostOps: Sync {
     fn socket_subdir(&self) -> Option<&'static str> {
         None
     }
-    /// Where the tab's nvim starts when a file is opened and it isn't running.
-    fn nvim_folder(&self, ctx: &Ctx) -> PathBuf {
-        ctx.cwd.clone()
-    }
     /// Inside the sidebar pane: its tab, its own pane id, its folder.
     fn sidebar_identity(&self) -> Result<(String, String, PathBuf)>;
     /// Inside the sidebar pane, its daemon up, before nvim's window attaches.
@@ -121,14 +123,10 @@ impl HostOps for Tui {
         maneuver::read_ctx(&mut CliHerdr)
     }
 
-    /// A floating popup pane; nothing to pick is a toast, no agent an error.
+    /// A floating popup pane; no agent is an error.
     fn show_pick(&self, pick: Pick) -> Result<()> {
         match pick {
             Pick::NoAgent(error) => Err(error),
-            Pick::Nothing => {
-                crate::bridge::notify_no_candidates();
-                Ok(())
-            }
             Pick::Ready { handoff, .. } => crate::bridge::open_picker(&handoff),
         }
     }

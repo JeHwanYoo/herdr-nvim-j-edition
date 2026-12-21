@@ -167,9 +167,10 @@ end
 
 -- What this nvim tells the tab's tree, in one JSON file
 -- ($HERDR_NVIM_CURRENT_FILE, which the tree watches): `file` (the current
--- real file), `cwd` (`:pwd`, the tab's folder), `tree_key` (its presses, []
--- for none) and `leader`, `focus` (a stamp from the last FocusGained). Each
--- change rewrites the whole file through a rename, so it is never half read.
+-- real file), `folder` (the tree's root: nvim's folder, `write_folder`),
+-- `tree_key` (its presses, [] for none) and `leader`, `focus` (a stamp from
+-- the last FocusGained). Each change rewrites the whole file through a
+-- rename, so it is never half read.
 M.state = {}
 
 function M.write_state(changes)
@@ -178,9 +179,15 @@ function M.write_state(changes)
   if not path then return end
   vim.fn.mkdir(vim.fs.dirname(path), "p")
   local tmp = path .. ".tmp"
-  if pcall(vim.fn.writefile, { vim.json.encode(M.state) }, tmp) then
-    pcall(vim.uv.fs_rename, tmp, path)
+  if not pcall(vim.fn.writefile, { vim.json.encode(M.state) }, tmp) then return end
+  -- On Windows a process holding the file open (a reader, a virus scanner)
+  -- fails the rename for a moment.
+  local tries = vim.fn.has("win32") == 1 and 4 or 1
+  for attempt = 1, tries do
+    if vim.uv.fs_rename(tmp, path) then return end
+    if attempt < tries then vim.uv.sleep(20) end
   end
+  vim.uv.fs_unlink(tmp)
 end
 
 -- The tree key's presses for the tree (it reads them when it takes the
@@ -237,7 +244,7 @@ local function real(path)
   return vim.uv.fs_realpath(path) or vim.fn.resolve(vim.fn.fnamemodify(path, ":p"))
 end
 
--- The current file for the tree to follow (real files only), and the folder.
+-- The current file for the tree to follow (real files only).
 -- A main window on something that isn't a file (`:help`, a terminal, a new
 -- buffer) has no current file: the tree keeps its selection and the pane
 -- header offers no Preview. A floating window (a picker, a hover) or an
@@ -249,10 +256,15 @@ end
 local function write_current()
   if vim.api.nvim_win_get_config(0).relative ~= "" or is_explorer_ft(vim.bo.filetype) then return end
   local name = vim.api.nvim_buf_get_name(0)
-  local cwd = real(vim.fn.getcwd())
   local file = (name ~= "" and vim.bo.buftype == "" and vim.fn.filereadable(name) == 1) and real(name) or vim.NIL
-  if file == M.state.file and cwd == M.state.cwd then return end
-  M.write_state({ file = file, cwd = cwd })
+  if file == M.state.file then return end
+  M.write_state({ file = file })
+end
+
+-- nvim's folder for the tree: its global cwd, moved by `:cd` or an aim
+-- (`aim.lua`), not by `:lcd`, `:tcd` or `autochdir`.
+local function write_folder()
+  M.write_state({ folder = real(vim.fn.getcwd(-1, -1)) })
 end
 
 -- Whether an explorer window is already on screen.
@@ -306,8 +318,10 @@ function M.setup()
       end
     end)
   end, { desc = "Preview the saved Markdown file in Herdr" })
+  write_folder()
   local group = vim.api.nvim_create_augroup("herdr-nvim-app", { clear = true })
-  vim.api.nvim_create_autocmd({ "BufEnter", "DirChanged" }, { group = group, callback = write_current })
+  vim.api.nvim_create_autocmd("DirChanged", { group = group, pattern = "global", callback = write_folder })
+  vim.api.nvim_create_autocmd("BufEnter", { group = group, callback = write_current })
   -- A rename of the current file (the tree's `r`, done in a helper window)
   -- and a new file's first `:w`: written once back in the person's window.
   vim.api.nvim_create_autocmd({ "BufFilePost", "BufWritePost" }, {

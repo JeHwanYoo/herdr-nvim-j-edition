@@ -16,10 +16,10 @@ nvim config handle the file tree.
 
 | | Upstream | This fork |
 | --- | --- | --- |
-| Layout | The install edits your layout (the Files slot, a controller block, pane headers) and switches to a copy of Herdr's built-in layout | Never touches a layout. `cmd-e` is an overlay mod that toggles the tab's nvim pane |
+| Layout | The install edits your layout (the Files slot, a controller block, pane headers) and switches to a copy of Herdr's built-in layout | Adds no layout blocks and removes legacy upstream edits. `cmd-e` is an overlay mod that toggles the tab's nvim pane |
 | File tree | A native tree panel; takes over `<leader>e` | Your nvim's own explorer (LazyVim: `<leader>e` opens Snacks' explorer) |
 | Folder nvim opens in | The git root of the folder the tab works in | **The pwd of the focused pane when you press `cmd-e`.** An nvim that's already running is `:cd`'d there on every open |
-| Preview | Markdown, image and mermaid preview pane | `:HerdrPreview` opens the saved Markdown file in a pane with the terminal font size |
+| Preview | Markdown, image and mermaid preview pane | `:HerdrPreview` renders saved Markdown and Mermaid diagrams at the terminal font size. **Source** returns to nvim |
 | `cmd-o` | `herdr-nvim.pick`, a controller command | `herdr-nvim-picker`, its own overlay mod |
 
 These still work as in upstream: one nvim per tab, with buffers, cursor and
@@ -28,9 +28,9 @@ sent to the agent.
 
 ## Requirements
 
-- Herdr app 0.1.11+ (tested on macOS; Linux uses the same scripts but is untested)
+- Herdr app 0.1.11+ with `hc` (tested on macOS; Linux uses the same scripts but is untested)
 - Neovim 0.10+
-- A Rust toolchain (cargo), only to build from source
+- Rust 1.89+ (cargo), only to build from source
 
 ## Install
 
@@ -67,21 +67,27 @@ and its `herdr-nvim-header` mod.
 
 | Key | Does |
 | --- | --- |
-| `cmd-e` | Open or close the tab's nvim, in the focused pane's pwd |
+| `cmd-e` | Open or close nvim in the focused pane’s pwd, or reveal it behind a zoomed pane |
 | `cmd-o` | Pick a file the agent read or edited, and open it in nvim |
 | `:HerdrPreview` | Preview the saved Markdown file in Herdr. Click **Source** to return to Neovim |
 | `<leader>e` (in nvim) | Your own explorer, as your config maps it |
 
 When Snacks image support is enabled, Neovim can display images and Markdown
-Mermaid diagrams inline in the Herdr app. Mermaid rendering uses Snacks'
-configured converter.
+Mermaid diagrams inline in the Herdr app. Inline diagrams use the converter configured in Snacks.
+`:HerdrPreview` draws Mermaid blocks with its built-in renderer, even when
+Snacks is disabled.
 
 ## File picker
 
-`cmd-o` reads the tab's agent's session log (pi or Claude Code). It lists the
-files the agent touched, newest first, followed by uncommitted git changes.
-Without a log, it uses the paths shown on the agent's screen. Type to
-fuzzy-search the whole repo, then press `⏎` to open the file in nvim.
+`cmd-o` opens the dialog while the picker reads the agent's files in the
+background. It uses pi, Claude Code and Codex logs, including
+supported sub-agents. Identifying pi sessions requires herdr-core 0.1.23+.
+Codex sessions must be unambiguous. The picker marks
+inferred sessions and lists other uncommitted changes under **git**.
+Without a supported log it can use paths on the agent's screen.
+
+Type to fuzzy-search the repo. Move with ←/→, use Ctrl-W to delete the
+previous word and press Enter to open the selection in nvim.
 
 ## Comments
 
@@ -93,7 +99,8 @@ fuzzy-search the whole repo, then press `⏎` to open the file in nvim.
 | `<leader>aS` | `:Herdr submit` | Send all comments to the agent |
 | `<leader>ai` | `:Herdr ref` | Insert `path:line` at the agent's cursor |
 
-Comments go to the tab's agent. If the tab has none, they go to the space's
+Comments use `hc` in the app, including in a separate Neovim running in
+a Herdr terminal with the plugin loaded. Comments go to the tab's agent. If the tab has none, they go to the space's
 only agent. If there are several, nvim asks which one.
 
 ## Config

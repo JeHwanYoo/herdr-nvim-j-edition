@@ -17,7 +17,7 @@ use std::{env, time::Duration};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use crate::{config, daemon, state};
+use crate::{aim, config, daemon, pathkey, state};
 
 use super::{cli, raw_tab, sidebar};
 
@@ -25,16 +25,15 @@ const NVIM_WAIT: Duration = Duration::from_secs(10);
 
 /// `herdr-nvim fs '<request>' --ctx <tab>`.
 pub fn fs_cmd() -> Result<()> {
-    let args: Vec<String> = env::args().skip(2).collect();
+    let args: Vec<String> = crate::argv::args().skip(2).collect();
     let request = args
         .first()
         .context("usage: herdr-nvim fs '<request JSON>' --ctx <tab>")?;
     serde_json::from_str::<Value>(request).context("the request is not JSON")?;
     let ctx = sidebar::ctx(&cli::read_ctx(&args)?)?;
     let config = config::load();
-    // A first request can start the tab's nvim: in the tab's folder, as the
-    // pane does.
-    let folder = sidebar::nvim_folder(&ctx);
+    // A first request can start the tab's nvim: where it would open.
+    let folder = aim::folder(&ctx.cwd);
     let socket = daemon::ensure_daemon(&ctx.tab, &daemon::plugin_root()?, &config, &folder)?;
     let expr = format!(
         "luaeval(\"require('herdr-nvim.fs').run(_A)\", {})",
@@ -60,7 +59,7 @@ pub fn fs_cmd() -> Result<()> {
 /// `herdr-nvim app-find --root <dir> --query <text>`: up to 100 paths relative
 /// to `root`, best first.
 pub fn find_cmd() -> Result<()> {
-    let args: Vec<String> = env::args().skip(2).collect();
+    let args: Vec<String> = crate::argv::args().skip(2).collect();
     let root = cli::flag(&args, "--root")?.context("--root is required")?;
     let query = cli::flag(&args, "--query")?.unwrap_or_default();
     let index = crate::fff::FffIndex::open(root, config::load().picker.frecency)
@@ -82,7 +81,7 @@ pub fn find_cmd() -> Result<()> {
 
 /// `herdr-nvim app-current --ctx <tab>`.
 pub fn current_cmd() -> Result<()> {
-    let args: Vec<String> = env::args().skip(2).collect();
+    let args: Vec<String> = crate::argv::args().skip(2).collect();
     let ctx = sidebar::ctx(&cli::read_ctx(&args)?)?;
     let mut watch = state::current_file_path(&ctx.tab);
     if let Some(dir) = watch.parent() {
@@ -90,17 +89,14 @@ pub fn current_cmd() -> Result<()> {
         // by its real path: the paths a folder watch reports are real
         // (/private/tmp on macOS), and the mods compare them with this one.
         std::fs::create_dir_all(dir)?;
-        if let (Ok(real), Some(name)) = (std::fs::canonicalize(dir), watch.file_name()) {
-            watch = real.join(name);
+        if let Some(name) = watch.file_name() {
+            watch = pathkey::canonical(dir).join(name);
         }
     }
     // The tree works with real paths (/private/tmp on macOS, not /tmp), so
     // one tab's folder is one tree whichever of its panes had the focus.
     // Before the tab's nvim runs: where it will start.
-    let real_root = || {
-        let folder = sidebar::nvim_folder(&ctx);
-        std::fs::canonicalize(&folder).unwrap_or(folder)
-    };
+    let real_root = || pathkey::canonical(&aim::folder(&ctx.cwd));
     // What the tab's nvim last wrote (`app.lua` `write_state`); an nvim that
     // hasn't written yet is asked, once. A stopped nvim's file is not the
     // tab's: its folder may be one the tab no longer works in.
@@ -109,7 +105,7 @@ pub fn current_cmd() -> Result<()> {
         .then(|| std::fs::read_to_string(&watch).ok())
         .flatten()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .filter(|state: &Value| state.get("cwd").is_some_and(Value::is_string))
+        .filter(|state: &Value| state.get("folder").is_some_and(Value::is_string))
         .or_else(|| {
             if !running {
                 return None;
@@ -118,7 +114,7 @@ pub fn current_cmd() -> Result<()> {
             let socket = daemon::registry::socket_path(&ctx.tab);
             let out = daemon::remote_expr_within(
                 &socket,
-                "json_encode({'file': expand('%:p'), 'cwd': getcwd()})",
+                "json_encode({'file': expand('%:p'), 'folder': getcwd(-1, -1)})",
                 &config.sidebar,
                 Duration::from_secs(2),
             )?;
@@ -130,12 +126,13 @@ pub fn current_cmd() -> Result<()> {
             .get(key)
             .and_then(Value::as_str)
             .filter(|path| !path.is_empty())
-            .and_then(|path| std::fs::canonicalize(path).ok())
+            .map(|path| pathkey::canonical(std::path::Path::new(path)))
+            .filter(|path| path.exists())
     };
     let file = real("file").filter(|path| path.is_file());
-    // The tab's folder for the tree: where the tab's nvim works (`:pwd`), which
-    // doesn't move when another pane of the tab is focused or `cd`s.
-    let tab_root = real("cwd").unwrap_or_else(real_root);
+    // The tab's folder for the tree: nvim's (global) folder, where it was
+    // opened or aimed (`aim.rs`), or where the person `:cd`'d it.
+    let tab_root = real("folder").unwrap_or_else(real_root);
     println!(
         "{}",
         json!({"file": file, "watch": watch, "tab_root": tab_root})
@@ -148,7 +145,7 @@ pub fn current_cmd() -> Result<()> {
 /// needed and gives the tree the keyboard on the current file. With
 /// `--toggle`, a tree already showing is hidden instead and nvim stays.
 pub fn reveal_cmd() -> Result<()> {
-    let args: Vec<String> = env::args().skip(2).collect();
+    let args: Vec<String> = crate::argv::args().skip(2).collect();
     let tab = env::var("HERDR_TAB_ID").context("app-reveal runs inside a herdr-nvim nvim")?;
     cli::app_do(&reveal_command(&args, raw_tab(&tab)), &json!({}))?;
     Ok(())

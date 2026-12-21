@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/9a6092b4-6851-4e47-a4b7-d09fda1f5121
   left half, and nvim takes the right. Toggle it off, and herdr restores the
   original layout. Each tab keeps its own persistent nvim, so buffers, cursor,
   and pending annotations survive the toggle.
-- **Fuzzy file picker.** It opens on the files your agent touched recently
+- **Fuzzy file picker.** It opens on the files your agent and its sub-agents worked on
   (newest first, with diff stats). Type to fuzzy-search the whole repo. `⏎`
   opens the file in the sidebar at the right line.
 - **Code annotations you send to the agent.** Comment lines or a selection
@@ -57,7 +57,7 @@ On Windows, run `herdr plugin install` yourself (`install.sh` is for macOS
 and Linux), and `herdr plugin update chmarax.herdr-nvim` to upgrade; open
 sidebars can stay open. It downloads the prebuilt x64 binary, so it needs no Rust. On
 Windows on ARM, or for a release without a Windows binary, it builds from
-source instead, which needs Rust ([rustup](https://rustup.rs)) and the MSVC
+source instead, which needs Rust 1.89 or newer ([rustup](https://rustup.rs)) and the MSVC
 build tools: any Visual Studio or Build Tools for Visual Studio with
 "Desktop development with C++".
 
@@ -89,6 +89,20 @@ description = "open file from agent output"
 `prefix+e` toggles it. Each tab gets its own nvim, backed by a headless
 daemon that survives the toggle. Two tabs can show two different files in two
 sidebars. When you close and reopen a sidebar, it loses nothing.
+
+### Where nvim opens
+
+`prefix+e` opens nvim where you are: in the git repo of the focused pane's
+folder (its top, whichever subfolder you `cd`'d into), else in that folder
+itself. While it is open, nothing moves it: focusing another pane or a `cd`
+leaves it where it is. Press `prefix+e` twice from a pane in another folder
+and nvim, still the same nvim with its buffers, moves there, unless you moved
+it yourself with `:cd` (or a window has its own `:lcd` / `:tcd`): then it
+stays. The Herdr app's `cmd-e` follows the same rule.
+
+It first opens at half the tab. Resize it like any herdr pane, and it reopens
+at the size it had when you last closed one with `prefix+e` (as a share of
+the tab, the same in every tab, between 10% and 90%).
 
 A daemon lives as long as its tab. Closing the tab (or its whole workspace)
 stops that nvim right away, along with its LSP servers; unsaved buffers in it
@@ -138,11 +152,15 @@ The next toggle in that tab starts a fresh nvim.
 
 `prefix+o` pops a fuzzy file picker. It has two modes:
 
-- **Default view (no query):** the files touched this session, newest first.
-  It mines edits from the agent's session log and adds uncommitted git
-  changes. For agents that herdr does not track, it scrapes recent pane
-  output instead. The cursor starts on the newest file, so `⏎` opens it with
-  no typing.
+- **Default view (no query):** the files the agent and its sub-agents
+  worked on. They come from the session herdr's integration reports for the
+  pane (`agent_session`: pi, Claude Code, Codex, Antigravity), read for the
+  calls that worked: created (`new`), edited (`+N -M`, opening at the first
+  changed line), edited and changed back (dimmed), read. Then, under `git`,
+  changes no agent's log names. Claude Code's sub-agents are marked
+  `↳name`. For agents with no session herdr knows, it lists the paths on
+  the pane's screen instead. The cursor starts on the first row, so `⏎`
+  opens it with no typing.
 - **Typing:** fuzzy matches across the **whole repo**, ranked best first.
   This includes every file that `git ls-files` reports, and it honors
   `.gitignore`. The match is on the path and filename, not the file contents.
@@ -150,7 +168,7 @@ The next toggle in that tab starts a fresh nvim.
 The repo-wide tier is served by [fff-search](https://crates.io/crates/fff-search)
 (fff.nvim's core matcher): multi-term queries (`cargo toml`), typo
 tolerance, and frecency ranking. If a fff.nvim frecency database exists at
-`~/.cache/nvim/fff_nvim`, the picker reuses it read-only (it copies the DB
+`stdpath("cache")/fff_nvim` (`~/.cache/nvim/fff_nvim`; `%TEMP%\nvim\fff_nvim` on Windows), the picker reuses it read-only (it copies the DB
 to a temp dir and opens the copy; your database is never opened, locked, or
 written) so files you actually open often rank higher. Set `frecency =
 false` to skip the DB reuse. The agent-touched session tier always ranks
@@ -159,8 +177,10 @@ first and uses its own matcher regardless.
 Each row shows:
 
 - the path, relative to the agent's cwd
-- a `new` badge for files created this session
-- green/red `+N -M` diff stats for uncommitted edits
+- `↳name` for a sub-agent's file
+- a `new` badge for files the agent created
+- green/red `+N -M` diff stats for uncommitted changes
+- `git` for a change no agent's log names
 - a relative touched-age (`2m`, `3h`)
 
 If you start the picker from a non-agent pane (for example, the sidebar
@@ -244,7 +264,7 @@ position = "right"    # right (default), left, top, or bottom
 scan_lines = 300    # pane lines scanned by the fallback text-scrape
 max_files = 20      # session entries shown before you type a query
                     # (a typed query fuzzy-searches the whole repo, uncapped)
-frecency = true     # let fff reuse ~/.cache/nvim/fff_nvim (read-only copy)
+frecency = true     # let fff reuse stdpath("cache")/fff_nvim (read-only copy)
 ```
 
 If your normal nvim config lives under a custom `NVIM_APPNAME` (any name you
@@ -253,6 +273,11 @@ launch `nvim` with — e.g. a distro or your own config directory), set
 run that configuration too. Without it the sidebar is vanilla nvim. The daemon
 still injects this plugin's lua over runtimepath after your config loads
 (VimEnter fallback), so annotations work under any appname.
+
+Colors: the sidebar's nvim has no terminal of its own, so it does what nvim does
+for one: if `$COLORTERM` is `truecolor` or `24bit`, it turns on `termguicolors`
+before your config loads (`set notermguicolors` in your config still wins).
+A tab's nvim keeps its setting until you restart it: `herdr-nvim daemons stop <tab>`.
 
 ## Troubleshooting
 

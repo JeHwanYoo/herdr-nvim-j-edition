@@ -1,11 +1,11 @@
 //! Tab nvims started from an older runtime ("stale"). A daemon outlives the
-//! pair closing (`cmd-e` reattaches to it), so after an install it keeps the
+//! pane closing (`cmd-e` reattaches to it), so after an install it keeps the
 //! Lua it loaded until it restarts. Each daemon records the runtime stamp it
 //! was started with (`daemon::STAMP_ENV`), and:
 //!
 //! * an install never stops one: it reports how many are stale
 //!   (`report_after_install`);
-//! * (re)opening a tab's pair restarts a stale daemon first, unless it has
+//! * (re)opening a tab's pane restarts a stale daemon first, unless it has
 //!   unsaved buffers or pending comments: then it is kept, and the person is
 //!   told to save and reopen (`refresh_on_open`'s notice: a toast from the mod
 //!   and a message in nvim).
@@ -28,7 +28,7 @@ use crate::{
 /// prompt answers nothing.
 const ASK_WITHIN: Duration = Duration::from_secs(2);
 
-/// What to do with a tab's daemon when its pair opens.
+/// What to do with a tab's daemon when its pane opens.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Plan {
     /// Current, or nothing to compare with.
@@ -76,12 +76,13 @@ pub(crate) fn dirty_notice(look: &Probe) -> String {
     format!(
         "This tab's nvim still runs the herdr-nvim from before the last install, and it has {}, \
          so it was kept. Save (:wa) and send or clear the comments, then close and reopen nvim \
-         (cmd-e twice) to update it.",
-        work.join(" and ")
+         ({} twice) to update it.",
+        work.join(" and "),
+        super::setup::files_key()
     )
 }
 
-/// Before a tab's pair opens: restart its daemon if it is stale and clean;
+/// Before a tab's pane opens: restart its daemon if it is stale and clean;
 /// keep a stale one with unsaved work, and return the notice for the
 /// caller's output (nvim shows it too, once its window attaches).
 pub(crate) fn refresh_on_open(tab: &str, cwd: &Path) -> Result<Option<String>> {
@@ -96,7 +97,7 @@ pub(crate) fn refresh_on_open(tab: &str, cwd: &Path) -> Result<Option<String>> {
         return Ok(None);
     }
     let Ok(Liveness::Answered(look)) = registry::probe(&key, &sidebar)
-        .and_then(|reply| daemon::liveness(&registry::socket_path(tab), reply, None))
+        .and_then(|reply| daemon::liveness(&key, &registry::socket_path(tab), reply, None))
     else {
         return Ok(None);
     };
@@ -130,7 +131,7 @@ pub(crate) fn refresh_on_open(tab: &str, cwd: &Path) -> Result<Option<String>> {
 }
 
 /// After an install: how many running nvims are stale (`inventory`'s
-/// `stale`). They keep running; each restarts the next time its pair opens.
+/// `stale`). They keep running; each restarts the next time its pane opens.
 pub(crate) fn report_after_install() {
     let sidebar = config::load().sidebar;
     let keys = registry::daemon_keys().unwrap_or_default();
@@ -162,7 +163,8 @@ pub(crate) fn report_after_install() {
             .join(", ")
     );
     println!(
-        "nvim: each restarts on the new one the next time its pair opens (cmd-e or Files, twice){}",
+        "nvim: each restarts on the new one the next time its pane opens ({}, twice){}",
+        super::setup::files_key(),
         if dirty > 0 {
             format!("; {dirty} with unsaved work stay(s) until saved")
         } else {

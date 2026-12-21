@@ -1,22 +1,7 @@
-//! `herdr-nvim app-setup install|uninstall --keys <keys.json> [--panel-width N]`: the two edits
-//! the Herdr app install makes outside the mod folders, and undoes.
-//!
-//! * **Layout** (`layout_patch`, RECIPE.md "Built from › Layout footprint"): the person's one
-//!   personal layout, the one on screen, gets herdr-nvim's tree in its `files`
-//!   slot (or the standard side panel when it has none), the floating
-//!   `herdr-nvim-sync` controller and the panel width. Herdr's own layouts
-//!   can't be edited: on one, the person's existing personal copy of it is
-//!   used (`<name>-copy`, else the only one cloned from it), else it is cloned
-//!   once with the app's default (`layout.clone {name}` → `<name>-copy`).
-//!   Every write re-reads the file and replaces it whole only if nobody changed
-//!   it meanwhile. Uninstall takes herdr-nvim's own edits out of every
-//!   personal layout and never deletes or switches a layout.
-//! * **Keys**: the mod's `keys.json` entries are added where the key is free;
-//!   a key the person already uses for something else is left alone and
-//!   reported (AGENTS.md: ask before replacing one).
+//! Merge free overlay keys and undo legacy upstream layout edits.
 
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -24,13 +9,6 @@ use anyhow::{bail, Context, Result};
 use serde_json::{Map, Value};
 
 use super::{cli, layout_patch};
-
-fn home() -> PathBuf {
-    env::var_os("HERDR_APP_HOME")
-        .map(PathBuf::from)
-        .or_else(|| crate::home::home_dir().map(|home| home.join(".config/herdr-app")))
-        .unwrap_or_else(|| PathBuf::from(".config/herdr-app"))
-}
 
 /// Herdr's own layouts (`installed.json` lists them as `layout:<name>`).
 fn shipped(home: &Path, name: &str) -> bool {
@@ -41,7 +19,9 @@ fn shipped(home: &Path, name: &str) -> bool {
 }
 
 /// Read, change, and replace `path` whole, unless it changed meanwhile (then
-/// read again). `edit` returns whether it changed anything.
+/// read again). `edit` returns whether it changed anything. Written as the
+/// app writes it (two-space indent; CRLF lines where the file had them: the
+/// app on Windows), so taking an edit out again gives the same bytes.
 fn edit_json(path: &Path, edit: &mut dyn FnMut(&mut Value) -> Result<bool>) -> Result<bool> {
     for _ in 0..5 {
         let before = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
@@ -52,7 +32,12 @@ fn edit_json(path: &Path, edit: &mut dyn FnMut(&mut Value) -> Result<bool>) -> R
         }
         let name = path.file_name().context("no file name")?.to_string_lossy();
         let tmp = path.with_file_name(format!(".{name}.herdr-nvim.tmp"));
-        fs::write(&tmp, format!("{}\n", serde_json::to_string_pretty(&value)?))?;
+        let mut text = format!("{}\n", serde_json::to_string_pretty(&value)?);
+        // JSON text holds no raw line break but between tokens.
+        if before.windows(2).any(|pair| pair == b"\r\n") {
+            text = text.replace('\n', "\r\n");
+        }
+        fs::write(&tmp, text)?;
         if fs::read(path)? != before {
             let _ = fs::remove_file(&tmp);
             continue;
@@ -178,24 +163,64 @@ fn uninstall_layouts(home: &Path) -> Result<()> {
     Ok(())
 }
 
-fn keys_file(args: &[String]) -> Result<Value> {
-    let path = cli::flag(args, "--keys")?.context("--keys <keys.json> is required")?;
-    serde_json::from_str(&fs::read_to_string(path)?)
-        .with_context(|| format!("{path}: invalid JSON"))
+/// herdr-nvim's keys, built in, so an uninstall needs no source tree.
+const KEYS: &str = include_str!("../../herdr-app/keys.json");
+
+pub(crate) fn files_key() -> &'static str {
+    "cmd-e"
+}
+
+/// Takes out the overlay keys and its edits to every
+/// personal layout. The app's uninstall runs it in-process.
+pub(crate) fn uninstall_keys_and_layouts(home: &Path) -> Result<()> {
+    uninstall(home, &serde_json::from_str(KEYS)?)
+}
+
+fn uninstall(home: &Path, ours: &Value) -> Result<()> {
+    let keys = home.join("keys.json");
+    if keys.exists() {
+        let mut removed = Vec::new();
+        edit_json(&keys, &mut |value| {
+            removed = drop_retired(value);
+            removed.extend(unmerge_keys(value, ours));
+            Ok(!removed.is_empty())
+        })?;
+        removed
+            .iter()
+            .for_each(|line| println!("keys: removed {line}"));
+    }
+    uninstall_layouts(home)
+}
+
+pub(crate) fn check_keys(home: &Path) -> Result<()> {
+    let path = home.join("keys.json");
+    if path.exists() {
+        let keys: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        if !keys.is_object() || keys.get("global").is_some_and(|v| !v.is_object()) {
+            bail!(
+                "{} must contain an object with valid global bindings",
+                path.display()
+            );
+        }
+    }
+    Ok(())
 }
 
 pub fn setup_cmd() -> Result<()> {
-    let args: Vec<String> = env::args().skip(2).collect();
-    let home = home();
-    let ours = keys_file(&args)?;
+    let args: Vec<String> = crate::argv::args().skip(2).collect();
+    let home = super::env::home_from_env();
+    let ours: Value = match cli::flag(&args, "--keys")? {
+        Some(path) => serde_json::from_str(&fs::read_to_string(path)?)?,
+        None => serde_json::from_str(KEYS)?,
+    };
     let keys = home.join("keys.json");
+    if args.first().map(String::as_str) == Some("check") {
+        return check_keys(&home);
+    }
     if !keys.exists() {
         fs::write(&keys, "{}\n")?;
     }
     match args.first().map(String::as_str) {
-        // `install.sh` runs this before it changes anything.
-        // Nothing of the layout to check: this build never edits one.
-        Some("check") => Ok(()),
         Some("install") => {
             let (mut report, mut dropped) = ((Vec::new(), Vec::new()), Vec::new());
             edit_json(&keys, &mut |value| {
@@ -227,19 +252,8 @@ pub fn setup_cmd() -> Result<()> {
             }
             Ok(())
         }
-        Some("uninstall") => {
-            let mut removed = Vec::new();
-            edit_json(&keys, &mut |value| {
-                removed = drop_retired(value);
-                removed.extend(unmerge_keys(value, &ours));
-                Ok(!removed.is_empty())
-            })?;
-            removed
-                .iter()
-                .for_each(|line| println!("keys: removed {line}"));
-            uninstall_layouts(&home)
-        }
-        _ => bail!("usage: herdr-nvim app-setup check|install|uninstall --keys <keys.json>"),
+        Some("uninstall") => uninstall(&home, &ours),
+        _ => bail!("usage: herdr-nvim app-setup check|install|uninstall [--keys <keys.json>]"),
     }
 }
 

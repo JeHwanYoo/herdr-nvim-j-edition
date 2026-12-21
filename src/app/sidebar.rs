@@ -135,13 +135,12 @@ pub(crate) fn open(ctx: &Ctx) -> Result<Opened> {
             .and_then(|doc| doc::root_of(doc, raw_tab(&ctx.tab)))
             .with_context(|| format!("tab {} is not in the app's layout", raw_tab(&ctx.tab)))?,
     };
-    // `tree = "nvim"` opens nvim's own explorer with it (`sidebar_ready`).
-    let argv = vec![
-        cli::self_command()?.to_string_lossy().into_owned(),
+    let mut argv = super::env::self_argv()?;
+    argv.extend([
         "sidebar".to_owned(),
         "--cwd".to_owned(),
         folder.to_string_lossy().into_owned(),
-    ];
+    ]);
     // In a preview's place: across, so nvim takes the preview's exact slot
     // (`swap_direction`); else beside the whole tab.
     let split = match preview {
@@ -268,52 +267,74 @@ pub(crate) fn ensure_open(ctx: &Ctx) -> Result<Opened> {
     }
 }
 
-/// The TUI `Ctx` for an app invocation. Its folder is where the tab works
-/// now, as the app's own Files panel sees it: the one the mod saw, else the
-/// focused terminal's, else the tab's first terminal's (a mod pane has the
-/// focus, such as the tree or a preview, or `open --tab` names the tab
-/// alone). Only a tab without terminals gets its own or its space's folder
-/// from the app's document: that is where the space was made, and a space
-/// follows its terminals since (one made in one repo can work in another).
-/// Never this process's own folder: the app's is often `/`.
+/// The shared `Ctx` for an app invocation: where the person is (`aim.rs`),
+/// from live facts, never a folder the mod saw (the app's pane `cwd` stays
+/// the folder a terminal started in after a `cd` in a shell that reports
+/// none, zsh on macOS). The focused terminal is the one the mod names, else
+/// the agent behind a focused chat (`chat::host_of`); nvim's own pane is no
+/// place. Its folder is that terminal's live folder (its foreground
+/// program's). Without one (nvim, the tree, a preview has the focus, or
+/// `open --tab` names the tab alone): the tab's agent's (the agent
+/// `bridge::target_agent_pane` takes from there), else its first
+/// terminal's, else the tab's or its space's folder from the app's
+/// document. Never this process's own folder: the app's is often `/`.
 pub(crate) fn ctx(app: &AppCtx) -> Result<Ctx> {
-    let live = |terminal: &str| {
-        host::terminal(terminal)
-            .ok()
-            .and_then(|facts| host::cwd_of(&facts))
+    let list = host::list_terminals()?;
+    let doc = doc::read()?;
+    let facts = |terminal: &str| {
+        list.get("terminals")
+            .and_then(Value::as_array)?
+            .iter()
+            .find(|t| t.get("address").and_then(Value::as_str) == Some(terminal))
     };
-    let given = app
-        .cwd
+    let live = |terminal: &str| facts(terminal).and_then(host::cwd_of);
+    // nvim's own pane is no place to open it from.
+    let place = |terminal: &&str| {
+        facts(terminal).is_none_or(|t| t.pointer(&format!("/labels/{LABEL}")).is_none())
+    };
+    let focused = app
+        .terminal
+        .clone()
+        .or_else(|| super::chat::host_of(&list, doc.as_ref()?, app.pane.as_deref()?));
+    let tab = tab_id(&app.space, &app.tab);
+    let agent = || {
+        host::agents_in(&list)
+            .into_iter()
+            .find(|agent| agent.tab_id == tab)
+            .and_then(|agent| live(&agent.pane_id))
+    };
+    let first = || {
+        doc.as_ref()
+            .and_then(|doc| {
+                doc::terminals_of(doc, &app.tab)
+                    .into_iter()
+                    .find(|terminal| place(&terminal.as_str()))
+            })
+            .and_then(|terminal| live(&terminal))
+    };
+    let document = || {
+        doc.as_ref()
+            .and_then(|doc| doc::folder_of(doc, &app.tab))
+            .map(PathBuf::from)
+    };
+    let cwd = focused
         .as_deref()
-        .filter(|cwd| !cwd.is_empty())
-        .map(PathBuf::from);
-    let cwd = match given.or_else(|| app.terminal.as_deref().and_then(live)) {
-        Some(cwd) => cwd,
-        None => {
-            let doc = doc::read()?;
-            let first = doc
-                .as_ref()
-                .and_then(|doc| doc::terminals_of(doc, &app.tab).into_iter().next());
-            first
-                .as_deref()
-                .and_then(live)
-                .or_else(|| {
-                    doc.as_ref()
-                        .and_then(|doc| doc::folder_of(doc, &app.tab))
-                        .map(PathBuf::from)
-                })
-                .with_context(|| {
-                    format!(
-                        "no folder for tab {}: no terminal in it, and neither the tab nor its space has a folder",
-                        app.tab
-                    )
-                })?
-        }
-    };
+        .filter(place)
+        .and_then(live)
+        .or_else(|| app.cwd.clone().filter(|path| path.is_dir()))
+        .or_else(agent)
+        .or_else(first)
+        .or_else(document)
+        .with_context(|| {
+        format!(
+            "no folder for tab {}: no terminal in it, and neither the tab nor its space has a folder",
+            app.tab
+        )
+    })?;
     Ok(Ctx {
         workspace: app.space.clone(),
-        tab: tab_id(&app.space, &app.tab),
-        focused_pane: app.terminal.clone().unwrap_or_default(),
+        tab,
+        focused_pane: focused.unwrap_or_default(),
         cwd,
     })
 }
@@ -347,7 +368,7 @@ pub(crate) fn want_from_args(args: &[String]) -> Result<Want> {
 /// tab is gone are stopped by the watcher (`app-watch`), not here: a click
 /// never waits on them.
 pub fn toggle_cmd() -> Result<()> {
-    let args: Vec<String> = env::args().skip(2).collect();
+    let args: Vec<String> = crate::argv::args().skip(2).collect();
     let want = want_from_args(&args)?;
     let ctx = ctx(&cli::read_ctx(&args)?)?;
     let remembered = cli::flag(&args, "--preview")?
@@ -394,12 +415,29 @@ pub fn toggle_cmd() -> Result<()> {
     Ok(())
 }
 
-/// `herdr-nvim app-preview --file <path> --ctx JSON` (Neovim's
-/// `:HerdrPreview`): render the file in the tab's Neovim pane.
+/// What `--stage` names its copies; an install sweeps what a preview left.
+pub(crate) const STAGE: &str = ".stage-";
+
+/// `herdr-nvim app-preview --file <path> --ctx JSON` (the controller's
+/// Preview): the file rendered where the tab's nvim shows (`open_preview`).
+/// `app-preview --stage <path>` (the preview itself): a copy of a file the mod
+/// can't read (its `fs` reads only inside the home folder) put where it
+/// can, in the preview's cache; prints the copy's path. The preview reads it
+/// and removes it; its name starts with "." so the cache's clean-up leaves it
+/// alone meanwhile.
 pub fn preview_cmd() -> Result<()> {
-    let args: Vec<String> = env::args().skip(2).collect();
+    let args: Vec<String> = crate::argv::args().skip(2).collect();
+    if let Some(file) = cli::flag(&args, "--stage")? {
+        let cache = super::launch_record::mod_dir(&super::env::home_from_env())
+            .join(super::launch_record::CACHE);
+        std::fs::create_dir_all(&cache)?;
+        let copy = cache.join(crate::osfs::unique(STAGE));
+        std::fs::copy(file, &copy).with_context(|| format!("cannot read {file}"))?;
+        println!("{}", copy.display());
+        return Ok(());
+    }
     let file = cli::flag(&args, "--file")?
-        .context("usage: herdr-nvim app-preview --file <path> --ctx JSON")?;
+        .context("usage: herdr-nvim app-preview --file <path> --ctx JSON | --stage <path>")?;
     let ctx = ctx(&cli::read_ctx(&args)?)?;
     let file = crate::pathkey::absolute(file, &ctx.cwd);
     if !file.is_file() {
@@ -417,7 +455,7 @@ pub(crate) fn identity() -> Result<(TabId, String, PathBuf)> {
     let facts = host::terminal(&me)?;
     let tab = host::tab_of(&facts).context("this terminal is in no Herdr app tab")?;
     label(&me, raw_tab(&tab))?;
-    let args: Vec<String> = env::args().collect();
+    let args: Vec<String> = crate::argv::args().collect();
     let cwd = cli::flag(&args, "--cwd")?
         .map(PathBuf::from)
         .or_else(|| host::cwd_of(&facts))

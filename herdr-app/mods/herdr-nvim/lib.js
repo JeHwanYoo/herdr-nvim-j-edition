@@ -3,8 +3,7 @@
 import { appHome, exec, focused, notify } from "herdr";
 import { openCard } from "./card.js";
 
-// The install script writes the wrapper here (it bakes in the binary, the
-// herdr-app path and this window's home). Other mods use it the same way:
+// The launcher reads the current runtime and app home from the install record.
 // `<appHome>/mods/herdr-nvim/bin/herdr-nvim open --tab <tab> <file>:<line>`.
 export function bin() {
   return `${appHome()}/mods/herdr-nvim/bin/herdr-nvim`;
@@ -14,10 +13,7 @@ export function bin() {
 // one. Capture it before any await: the person may switch tabs meanwhile.
 export function place(f = focused()) {
   if (!f?.space || !f?.tab) return null;
-  // A folder only with a terminal: it is that terminal's (a focused mod pane,
-  // such as the tree, has none; herdr-nvim then asks the tab's terminals).
-  const terminal = f.terminal ?? null;
-  return { space: f.space, tab: f.tab, terminal, cwd: terminal ? f.cwd ?? null : null };
+  return { space: f.space, tab: f.tab, terminal: f.terminal ?? null, pane: f.pane ?? null };
 }
 
 export function context() {

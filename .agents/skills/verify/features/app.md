@@ -1,28 +1,27 @@
 # Herdr desktop app
 
-herdr-nvim also serves the Herdr desktop app (herdr-app + herdr-core), from the same binary and Lua: `HERDR_NVIM_HOST=app`, set only by the app's wrapper, selects it. The full brief is [herdr-app/RECIPE.md](../../../../herdr-app/RECIPE.md); the TUI plugin is unchanged without that variable.
+Use the app side of the box. Installation and shortcuts are described in
+[RECIPE.md](../../../../herdr-app/RECIPE.md).
 
-## Sub-features
-
-- pair: the tab bar's Files button or `cmd-e` opens the native tree (the layout's `files` slot) and the tab's nvim pane (a full-height split of the tab, backed by a per-tab daemon) together, and closes both. The panel follows the tab on tab and space switches.
-- tree: LazyVim's Snacks explorer keys (`mods/herdr-nvim/tree-keys.js`); file operations done by the tab's nvim (`lua/herdr-nvim/fs.lua`), so a rename keeps a buffer's unsaved edits; nothing outside the tab's folder (symlinks resolved) without a confirm; `cmd-shift-e` and the tree key (`[app] tree_key`) move between nvim and the tree.
-- picker: `cmd-o` (`herdr-nvim.pick`) lists the files the agent's session log shows it touched, then git changes, in a dialog; ⏎ opens one in the tab's nvim.
-- preview: open a saved Markdown buffer in the app's nvim and run `:HerdrPreview`. The preview occupies nvim's pane, follows the terminal font size, and reloads the saved file when its folder changes. **Source** reattaches to the same nvim daemon in the same folder. Verify by changing the terminal font size while the preview is open and returning to the original buffer.
-- open: `<appHome>/mods/herdr-nvim/bin/herdr-nvim open --tab <tab> <file>[:line[:col]]` opens a file in that tab's nvim (the contract other mods use).
-- install: `herdr-app/install.sh` (a stamped runtime per install, the mod swapped in by a rename, keys merged where free, the person's layout edited as RECIPE.md's Layout footprint says); `--uninstall [--force]` takes it all out and keeps every layout, and keeps nvims with unsaved work unless `--force`. Users install with the root `install.sh --app`, which downloads a release's app bundle (`herdr-app/bundle.sh`) and runs the bundle's `herdr-app/install.sh --binary`; `e2e/run.sh --bundle FILE` tests that path. Neovim 0.10+ is checked when a tab's nvim has to start (`src/nvim_check.rs`): the install asks to install it (`herdr-app/install-nvim.sh`, `--install-nvim`), the app shows a card (`mods/herdr-nvim/card.js`) with an Install button; the welcome card shows once after the first nvim pane (shared `herdr-nvim.welcomed`).
-- stale nvims: an install stops no running nvim; it reports the stale ones. Reopening a pair restarts a stale clean nvim; one with unsaved work is kept with a toast.
-
-## How to get to it (user POV)
-
-Install into a Herdr app home with `herdr-app/install.sh`, then use Files / `cmd-e` / `cmd-o` in the window.
-
-## Driving it
-
-- Not in the TUI box (macOS app). `herdr-app/e2e/run.sh --app-bin <Herdr binary> --proof DIR` is a smoke test of the main flows (about a minute) against a private app and a private core (its own home, XDG dirs and sockets), posting keys to that app's PID only. It writes `run.log`, `app.log` and screenshots into `DIR`. `--only <flows>` (comma-separated: picker, tree, preview, teardown) runs the setup and the first flow, then just those.
-- Never run it against the person's own app home, core or daemons; never foreground a window; drop `HC_SCOPE` for every `hc` call.
-
-## Gotchas
-
-- Shipped layouts can't change content: the install uses or makes the person's copy (`<name>-copy`).
-- `cmd-o` and `cmd-shift-e` are controller commands: they need the patched layout on screen.
-- `pane.focus` fails on overlay terminals; dialogs take the keyboard.
+- Open and close with `cmd-e`. Check that no Files panel opens and the user's
+  explorer mappings stay intact. Switch between two shells, one in a nested
+  repository folder. Reopening follows the exact shell directory, even after
+  a manual `:cd`, and retains buffers. See `files-open-where-you-are.sh`.
+- Zoom a shell over nvim. One press reveals and focuses the existing pane.
+  Zoom nvim itself and press again to close it. See `nvim-behind-zoom.sh`.
+- From a chat, `cmd-e` and `cmd-o` use its backing agent. Check
+  `files-open-from-chat.sh` and [picker](picker.md). The picker is a separate
+  overlay (`mod.open:herdr-nvim-picker`).
+- Run `:HerdrPreview` on a saved Markdown buffer. Check the terminal font size,
+  updates on save and Source returning to the original buffer and directory.
+  An unsaved file should produce a warning. See `preview-font-size.sh`.
+- With Snacks enabled, check that an inline Mermaid diagram appears without
+  scrolling on first attach and after reopening the pane.
+- Send comments through hc from both the sidebar and another terminal nvim.
+  See [annotations](annotations.md).
+- Check other mods can still open a path with
+  `<appHome>/mods/herdr-nvim/bin/herdr-nvim open --tab <tab> <file>:<line>`.
+- Install twice, then uninstall. Preserve unrelated layouts and key bindings,
+  remove legacy upstream edits and keep unsaved work. Check the offline
+  installer separately with `bash herdr-app/e2e/mirror-install.sh` after
+  `cargo build --bins --example herdr_app_stub`.

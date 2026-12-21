@@ -13,11 +13,26 @@
 //   the `herdr-nvim-picker` mod).
 
 import { View, div } from "gpui-kit";
-import { closeOverlay, props } from "herdr";
+import { closeOverlay, panes, props, run, terminals } from "herdr";
 import { nvim, place } from "./lib.js";
 import { Card, welcome } from "./card.js";
 import { PickBar } from "./pick.js";
 import { Preview } from "./preview.js";
+
+// A hidden pane should be revealed on the first press, not closed.
+function revealBehindZoom(tab) {
+  const current = panes().filter((p) => p.tab === tab);
+  const zoomed = current.find((p) => p.zoomed);
+  if (!zoomed) return false;
+  const nvims = new Set(terminals()
+    .filter((t) => t.state === "live" && t.labels?.["herdr-nvim.sidebar"] === tab)
+    .map((t) => t.address));
+  const target = current.find((p) => nvims.has(p.terminal) || p.mod === "herdr-nvim");
+  if (!target || target.pane === zoomed.pane) return false;
+  run("pane.zoom", { pane: zoomed.pane });
+  run("pane.focus", { pane: target.pane });
+  return true;
+}
 
 export default class HerdrNvim extends View {
   init(_props, cx) {
@@ -32,6 +47,7 @@ export default class HerdrNvim extends View {
       const at = place();
       cx.spawn(async () => {
         try {
+          if (at && revealBehindZoom(at.tab)) return;
           const out = await nvim("toggle", [], at);
           let made = {};
           try { made = JSON.parse(out || "{}"); } catch {}

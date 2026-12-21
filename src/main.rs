@@ -1,6 +1,8 @@
+mod agentfiles;
+mod aim;
 mod app;
+mod argv;
 mod bridge;
-mod candidates;
 mod config;
 mod daemon;
 mod doctor;
@@ -10,17 +12,21 @@ mod gitscan;
 mod herdr;
 mod home;
 mod host;
+mod install;
 mod layout;
 mod maneuver;
 mod nvim_check;
+mod nvim_get;
 mod openlink;
+mod osfs;
 mod path;
 mod pathkey;
 mod picker;
-mod sessions;
 mod state;
+mod stdio_inherit;
 #[cfg(test)]
 mod test_support;
+mod winproc;
 
 /// The app's commands its mods wait on (`exec`, no timeout of its own): each
 /// ends within `deadline`, whatever it waits for, so a mod is never left
@@ -33,8 +39,6 @@ const SHORT: &[&str] = &[
     "app-current",
     "app-reveal",
     "app-preview",
-    "app-agents",
-    "app-send",
     "pick-file",
     "open-link",
     "app-config",
@@ -50,12 +54,31 @@ fn deadline(after: std::time::Duration) {
 }
 
 fn main() {
+    stdio_inherit::keep_std_handles_to_self();
     // Prepend common install locations to PATH so `nvim`/`herdr` resolve even
     // when herdr launched us with a minimal PATH (e.g. GUI-started on macOS).
     // Must happen before anything spawns a child or a thread.
     path::augment_path();
+    // The app's launcher and terminals pass the app context in argv; from
+    // here on it is env, for this process and its children. Before any
+    // thread too.
+    let mut args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    match app::env::AppEnv::take_prefix(&mut args) {
+        Ok(Some(app)) => app.export(),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("herdr-nvim: {e:#}");
+            std::process::exit(2);
+        }
+    }
+    argv::init(args);
 
-    let mode = std::env::args().nth(1).unwrap_or_default();
+    let mode = argv::args().nth(1).unwrap_or_default();
+    // The installer finds the app first, then serves it (it exports the app
+    // context), so it runs before a host is chosen from the env.
+    if mode == "app-install" {
+        std::process::exit(run(install::app_install_cmd));
+    }
     // The one place that asks which Herdr this is (`host`).
     let host = host::choose();
     let app = host == host::Host::App;
@@ -77,8 +100,6 @@ fn main() {
         ("open-link", false) => run(openlink::open_link_cmd),
         ("open-link", true) => run(app::commands::open_link),
         // Herdr app host only (HERDR_NVIM_HOST=app): see `app`.
-        ("app-agents", true) => run(app::commands::agents_cmd),
-        ("app-send", true) => run(app::commands::send_cmd),
         ("app-watch", true) => run(app::watch::app_watch_cmd),
         ("open", true) => run(app::commands::open_cmd),
         ("fs", true) => run(app::tree::fs_cmd),
@@ -86,17 +107,17 @@ fn main() {
         ("app-current", true) => run(app::tree::current_cmd),
         ("app-reveal", true) => run(app::tree::reveal_cmd),
         ("app-preview", true) => run(app::sidebar::preview_cmd),
-        // The install script runs these before the wrapper exists.
+        // The installer runs these before the mods are in place.
         ("app-setup", _) => run(app::setup::setup_cmd),
         ("app-config", _) => run(app::settings::app_config_cmd),
         ("app-nvim-check", _) => run(nvim_check::check_cmd),
         // The markdown preview's diagrams.
         ("app-mermaid", _) => run(app::mermaid::mermaid_cmd),
         // The "Neovim is needed" card's Install button (a terminal tab).
-        ("app-install-nvim", true) => run(app::commands::install_nvim_cmd),
+        ("app-install-nvim", true) => run(nvim_get::install_nvim_cmd),
         (
-            "app-agents" | "app-send" | "app-watch" | "open" | "fs" | "app-find" | "app-current"
-            | "app-reveal" | "app-preview" | "app-install-nvim",
+            "app-watch" | "open" | "fs" | "app-find" | "app-current" | "app-reveal" | "app-preview"
+            | "app-install-nvim",
             false,
         ) => {
             eprintln!("herdr-nvim: `{mode}` is for the Herdr app (HERDR_NVIM_HOST=app)");
@@ -104,7 +125,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: herdr-nvim <toggle|sidebar|daemon-gc|on-event|daemons|doctor|pick-file|picker|open-link|app-agents|app-send|app-watch|app-setup|open|fs|app-find|app-current|app-reveal|app-preview|app-config|app-nvim-check|app-install-nvim|app-mermaid>"
+                "usage: herdr-nvim <toggle|sidebar|daemon-gc|on-event|daemons|doctor|pick-file|picker|open-link|app-watch|app-install|app-setup|open|fs|app-find|app-current|app-reveal|app-preview|app-config|app-nvim-check|app-install-nvim|app-mermaid>"
             );
             2
         }

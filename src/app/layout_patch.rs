@@ -98,9 +98,6 @@ const ROW: &str = "herdr-nvim-row";
 #[cfg(test)]
 /// The panel width Herdr 0.1.11 ships in `main` (logical px).
 pub(crate) const SHIPPED_PANEL_PX: f64 = 368.0;
-#[cfg(test)]
-/// herdr-nvim's default: ~15% of a 2021px window, as the person sized it.
-pub(crate) const DEFAULT_PANEL_PX: u32 = 300;
 
 /// The id of the panel: the parent of the stack holding the slot.
 fn panel_id(layout: &Value) -> Option<String> {

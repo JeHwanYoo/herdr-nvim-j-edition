@@ -4,6 +4,17 @@ Versions here are `<upstream version>-mirror-<n>` (AGENTS.md › Versioning).
 Entries below 1.3.1-mirror-1 are upstream's
 ([ChmaraX/herdr-nvim](https://github.com/ChmaraX/herdr-nvim)).
 
+## [1.4.0-mirror-1](https://github.com/JeHwanYoo/herdr-nvim-j-edition/compare/v1.3.1-mirror-3...v1.4.0-mirror-1) (2026-12-21)
+
+Based on [upstream 1.4.0](https://github.com/ChmaraX/herdr-nvim/compare/v1.3.1...v1.4.0).
+
+* **picker:** open immediately, gather agent and sub-agent files in the background, and edit the query by character or word.
+* **app:** resolve the focused shell or chat agent's live directory and reveal nvim behind another pane's zoom. Keep the exact directory on reopen, both overlay shortcuts, the user's explorer and inline Snacks images.
+* **preview:** draw Mermaid diagrams directly in `:HerdrPreview` and keep the Source button inside the pane.
+* **comments:** send through `hc` from the sidebar or another Neovim in a Herdr app terminal.
+* **install:** use the Rust installer and versioned launcher for both overlays. Preserve personal layouts and key bindings, removing only legacy integration edits.
+* **TUI:** remember sidebar size, handle zoomed tabs and follow the focused repository on reopen. Enable truecolor on supported terminals.
+
 ## [1.3.1-mirror-3](https://github.com/JeHwanYoo/herdr-nvim-j-edition/compare/v1.3.1-mirror-2...v1.3.1-mirror-3) (2026-11-25)
 
 * **app:** restore inline Snacks images, including Mermaid diagrams, when the Neovim sidebar first attaches or reattaches. Markdown diagrams appear without scrolling.
